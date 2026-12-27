@@ -708,6 +708,24 @@ footer {
     border-top: 1px solid var(--border)
 }
 
+a.meta-link,
+.sidebar .sidebar-meta a.meta-link {
+    display: inline;
+    padding: 0;
+    margin: 0;
+    font-weight: inherit;
+    color: inherit;
+    background: none;
+    text-decoration: underline dotted;
+    text-underline-offset: 2px
+}
+
+a.meta-link:hover,
+.sidebar .sidebar-meta a.meta-link:hover {
+    background: none;
+    text-decoration-style: solid
+}
+
 .sidebar .logout {
     margin-top: 0
 }

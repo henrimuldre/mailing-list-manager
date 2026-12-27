@@ -73,7 +73,7 @@
                 <a href="{{ url_for('logout') }}" class="logout">{{ t("logout") }}</a>
 
                 <div class="sidebar-meta">
-                    {{ app_version }} &bull;
+                    {% include "_app_version.html" %} &bull;
                     {{ current_year }} {{ app_author }}
                 </div>
             </div>

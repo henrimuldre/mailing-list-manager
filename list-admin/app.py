@@ -56,6 +56,18 @@ from shared.mail_credential_crypto import decrypt_mail_secret, encrypt_mail_secr
 APP_VERSION = os.getenv("APP_VERSION")
 APP_AUTHOR = os.getenv("APP_AUTHOR")
 
+
+def _repo_url_setting(value):
+    """When APP_REPO_URL is configured, the version displayed in the footer becomes a link to the repo."""
+    value = (value or "").strip()
+    parts = urlsplit(value)
+    if parts.scheme in ("http", "https") and parts.netloc:
+        return value
+    return None
+
+
+APP_REPO_URL = _repo_url_setting(os.getenv("APP_REPO_URL"))
+
 _WEAK_FLASK_SECRETS = {
     "",
     "dev",
@@ -381,8 +393,68 @@ def _read_log_tail(path=LOG_FILE_PATH, limit=LOG_TAIL_LINES):
     lines = [line + "\n" for line in lines[:-1]] + ([lines[-1]] if lines[-1] else [])
     if pos > 0:
         lines = lines[1:]  # first line may be cut off mid-way
-    # Strip terminal colour codes (for example from Flask/Werkzeug request logs)
-    return [_ANSI_ESCAPE_RE.sub("", line) for line in lines[-limit:]]
+    shown = []
+    for line in lines[-limit:]:
+        formatted = _format_pm2_json_line(line)
+        if formatted is None:
+            # Strip terminal colour codes (for example from Flask/Werkzeug request logs)
+            shown.append(_ANSI_ESCAPE_RE.sub("", line))
+        else:
+            shown.extend(formatted)
+    return shown
+
+
+# The time Werkzeug puts in its request lines ("1.2.3.4 - - [27/Dec/2026 15:42:20] ...") and Flask in its log lines ("[2026-12-27 15:42:20,603] INFO in app: ...").
+# Dropped from PM2 JSON lines, which already carry their own timestamp.
+_WERKZEUG_REQUEST_TIME_RE = re.compile(r"^(\S+ \S+ \S+) \[\d{2}/[A-Za-z]{3}/\d{4} \d{2}:\d{2}:\d{2}\] ")
+_FLASK_LOG_TIME_RE = re.compile(r"^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}\] ")
+
+
+def _pm2_time_in_server_zone(timestamp):
+    """PM2 writes UTC ("2026-12-26T18:56:22.116Z"). Instead, show it in the server local time.
+    Example: "2026-12-26T20:56:22.116+01:00". If server time is not available, show timestamp as is."""
+    try:
+        moment = datetime.fromisoformat(timestamp)
+    except ValueError:
+        return timestamp
+    if moment.tzinfo is None:
+        return timestamp
+    return moment.astimezone().isoformat(timespec="milliseconds")
+
+
+def _format_pm2_json_line(line):
+    """Format a PM2 JSON log line into linux log style ('timestamp [app] (out): message')."""
+    if not line.startswith("{"):
+        return None
+    try:
+        entry = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(entry, dict) or not isinstance(entry.get("message"), str):
+        return None
+
+    prefix_parts = []
+    timestamp = entry.get("timestamp")
+    if isinstance(timestamp, str) and timestamp:
+        prefix_parts.append(_pm2_time_in_server_zone(timestamp))
+    app_name = entry.get("app_name")
+    if isinstance(app_name, str) and app_name:
+        prefix_parts.append(f"[{app_name}]")
+    stream = entry.get("type")
+    # No "(err)": Flask writes every request line and log message to stderr, so it says nothing about severity
+    if isinstance(stream, str) and stream and stream != "err":
+        prefix_parts.append(f"({stream}):")
+    prefix = " ".join(prefix_parts)
+
+    shown = []
+    # One message can hold several lines (for example Werkzeug's startup warning)
+    for text in _ANSI_ESCAPE_RE.sub("", entry["message"]).splitlines():
+        if not text.strip():
+            continue
+        text = _WERKZEUG_REQUEST_TIME_RE.sub(r"\1 ", text, count=1)
+        text = _FLASK_LOG_TIME_RE.sub("", text, count=1)
+        shown.append(f"{prefix} {text}\n" if prefix else f"{text}\n")
+    return shown
 
 
 def _db_error_message(exc):
@@ -428,6 +500,7 @@ def inject_globals():
     return dict(
         app_version=APP_VERSION,
         app_author=APP_AUTHOR,
+        app_repo_url=APP_REPO_URL,
         list_name=getattr(g, "list_name", None),
         list_address=getattr(g, "list_address", None),
         first_name=getattr(g, "first_name", None),
